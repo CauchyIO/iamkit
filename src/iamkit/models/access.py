@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import StringConstraints, ValidationInfo, field_validator
+from pydantic import PositiveInt, StringConstraints, ValidationInfo, field_validator
 
 from iamkit.models.base import BaseIdentityModel
 from iamkit.models.enums import (
+    AudienceRung,
     GitHubBasePermission,
     LinearRole,
     MarketingRole,
@@ -29,10 +30,15 @@ class GitHubOrgSettings(BaseIdentityModel):
     `owner` and every org-scoped API call need. They are the same string for
     many orgs and different for some, so `login` is optional and only has to be
     set when they diverge.
+
+    `id` is the org's immutable numeric id. Terraform does not need it; the
+    audience export carries it so a consumer can bind to the org itself rather
+    than to a login that can be renamed or re-registered.
     """
 
     name: str
     login: str | None = None
+    id: PositiveInt | None = None
     billing_email: str
     email: str | None = None
     blog: str | None = None
@@ -76,6 +82,70 @@ class MarketingAccessSpec(BaseIdentityModel):
         MarketingRole,
     ] = {}
     operator: bool = False
+
+
+# The rung a GitHub team permission on an audience repository confers on the
+# compartment. WRITE is the DSL's generic spelling of GitHub's push.
+GITHUB_AUDIENCE_RUNGS: dict[PermissionLevel, AudienceRung] = {
+    PermissionLevel.PULL: AudienceRung.READ,
+    PermissionLevel.TRIAGE: AudienceRung.TRIAGE,
+    PermissionLevel.PUSH: AudienceRung.WRITE,
+    PermissionLevel.WRITE: AudienceRung.WRITE,
+    PermissionLevel.MAINTAIN: AudienceRung.MAINTAIN,
+    PermissionLevel.ADMIN: AudienceRung.ADMIN,
+}
+
+
+class AudienceSpec(BaseIdentityModel):
+    """A repository-backed compartment whose entitled groups derive from GitHub grants.
+
+    An audience binds an uppercase compartment identifier (`compartment`) to a
+    single GitHub repository (`repository`) in the declared organization. No
+    groups are listed on the audience itself: entitled groups are the
+    AccessPolicies whose GitHubAccessSpec grants `repository` explicitly, each
+    at the rung conferred by its permission (GITHUB_AUDIENCE_RUNGS). One
+    declaration therefore drives both the GitHub team grant and the exported
+    audience registry without drift.
+
+    IAMConfig refuses any grant path that would widen GitHub repository access
+    beyond the entitled directory groups (an unexcluded `all_repositories`
+    grant, a group-less grant, external members, or an org owner outside the
+    entitled groups).
+
+    `repository` must match the canonical GitHub repository name (exclusions in
+    the GitHub Terraform module match exact names). `repository_id` holds
+    GitHub's immutable numeric repository ID once created. `allowed_ref` names
+    the permitted branch, and `docs_prefix` optionally restricts the scope to a
+    relative directory prefix (`""` means the whole repository).
+    """
+
+    name: Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=100)]
+    compartment: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9-]{1,31}$")]
+    repository: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}$")]
+    repository_id: PositiveInt | None = None
+    allowed_ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._][A-Za-z0-9._/-]*$", max_length=255)]
+    docs_prefix: str = ""
+    description: str | None = None
+
+    @field_validator("allowed_ref")
+    @classmethod
+    def validate_allowed_ref(cls, v: str) -> str:
+        # A branch name, not a full ref; git refuses these shapes anyway.
+        if v.startswith("refs/") or ".." in v or v.endswith(("/", ".lock")) or "//" in v:
+            raise ValueError(f"allowed_ref must be a plain branch name: {v!r}")
+        return v
+
+    @field_validator("docs_prefix")
+    @classmethod
+    def validate_docs_prefix(cls, v: str) -> str:
+        if v == "":
+            return v
+        parts = v.split("/")
+        if v.startswith("/") or not v.endswith("/") or any(p in ("", ".", "..") for p in parts[:-1]):
+            raise ValueError(
+                f"docs_prefix must be a relative directory ending in '/', or '' for the whole repository: {v!r}"
+            )
+        return v
 
 
 class AzureRoleAssignment(BaseIdentityModel):

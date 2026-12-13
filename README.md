@@ -136,6 +136,32 @@ config = IAMConfig(
 one deterministic document per group (resolved name, members, owners, grants)
 for an application's own grant store; it is never Terraform input.
 
+A compartmented audience binds an uppercase compartment identifier to a single
+GitHub repository so that GitHub team grants and downstream services derive
+entitlement from one declaration. An `AudienceSpec` names the compartment and
+repository; entitled groups are whichever policies grant that repository
+explicitly, at the rung their GitHub permission confers (pull → read, triage,
+push → write, maintain, admin). `IAMConfig` refuses every wider path onto the
+repository: a blanket `all_repositories` grant that does not exclude it, a
+group-less grant, external members, or an org owner outside the entitled
+groups. See [docs/audiences.md](docs/audiences.md).
+
+```python
+from iamkit.models import AudienceSpec, GitHubAccessSpec, PermissionLevel
+
+vault_access = AccessPolicy(
+    name="vault-access",
+    group="sg-vault",
+    github=GitHubAccessSpec(team_name="vault", repositories={"acme-vault": PermissionLevel.PUSH}),
+)
+vault = AudienceSpec(name="vault", compartment="VAULT", repository="acme-vault", allowed_ref="main")
+```
+
+`iamkit.export.export_audience_registry(config, entra_tenant_id=...)` compiles
+the audiences into one deterministic document (compartment, repository
+coordinates, entitled groups and rungs, no person rosters) for downstream
+consumers; it is never Terraform input.
+
 `iamkit.export.generate_visualizer_html(config, title=...)` renders the whole
 config as one self-contained HTML explorer: principals and groups (plane 1),
 access policies carried onto GitHub, Linear, Entra, Azure RBAC, SharePoint and

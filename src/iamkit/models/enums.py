@@ -55,6 +55,18 @@ class PermissionLevel(str, Enum):
     WRITE = "write"
 
 
+class AudienceRung(str, Enum):
+    """Access rung conferred on an audience compartment by a GitHub repository
+    permission, ordered from lowest (`read`) to highest (`admin`).
+    """
+
+    READ = "read"
+    TRIAGE = "triage"
+    WRITE = "write"
+    MAINTAIN = "maintain"
+    ADMIN = "admin"
+
+
 class GroupType(str, Enum):
     SECURITY = "security"
     LICENSE = "license"
