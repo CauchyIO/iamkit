@@ -109,11 +109,14 @@ standing org-admin credential should exist for a bootstrap that happens once.
 ## Applications and the access explorer
 
 Platforms with a Terraform provider get tfvars; your own applications get
-declared entry instead. An `Application` names its roles, scopes and
-workspaces, and `AccessPolicy.applications` binds a group to one of them
-through `AppAccessSpec`. The binding group must be a security group with an
-enabled human owner, may only ask for what the application declares, and must
-name the workspaces it opens:
+declared entry instead. An `Application` names its roles, scopes,
+workspaces and compartments, and `AccessPolicy.applications` binds a group to
+one of them through `AppAccessSpec`. The binding group must be a security
+group with an enabled human owner, may only ask for what the application
+declares, and must name the workspaces it opens. Compartments
+(`available_compartments`, uppercase identifiers such as `VAULT`) are restricted
+areas inside a workspace: a binding that names any must name exactly one
+workspace.
 
 ```python
 from iamkit.models import AccessPolicy, AppAccessSpec, Application
@@ -134,7 +137,9 @@ config = IAMConfig(
 
 `iamkit.export.export_application_grants(config)` compiles the bindings into
 one deterministic document per group (resolved name, members, owners, grants)
-for an application's own grant store; it is never Terraform input.
+for an application's own grant store; it is never Terraform input. Compartments
+ride on each grant beside its scopes and add no membership list: a consumer
+enforcing one resolves the group's membership from the directory.
 
 A compartmented audience binds an uppercase compartment identifier to a single
 GitHub repository so that GitHub team grants and downstream services derive

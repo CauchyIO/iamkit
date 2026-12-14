@@ -467,8 +467,13 @@ def export_application_grants(config: IAMConfig) -> dict[str, Any]:
 
     `applications` describes every declared Application. `workspace_grants`
     maps each group that holds a binding to its resolved name, members,
-    owners and the application roles, workspaces and scopes it is granted,
-    with the AccessPolicy that declared each grant.
+    owners and the application roles, workspaces, scopes and compartments it
+    is granted, with the AccessPolicy that declared each grant.
+
+    Compartments ride on the group's grant and add no membership list of
+    their own. `members` is the declared membership for reference; a consumer
+    enforcing a compartment resolves the group's membership from the
+    directory, which stays the sole membership authority.
 
     Deterministic: keys and lists are sorted (an application's roles keep
     their declared order), so the output changes only when the config does
@@ -488,6 +493,7 @@ def export_application_grants(config: IAMConfig) -> dict[str, Any]:
             "available_roles": list(app.available_roles),
             "available_scopes": sorted(app.available_scopes),
             "workspaces": sorted(app.workspaces),
+            "available_compartments": sorted(app.available_compartments),
         }
         for key, app in sorted(config.applications.items())
     }
@@ -517,6 +523,7 @@ def export_application_grants(config: IAMConfig) -> dict[str, Any]:
                     "role": spec.role,
                     "workspaces": sorted(spec.workspaces),
                     "scopes": sorted(spec.scopes),
+                    "compartments": sorted(spec.compartments),
                     "policy": policy_key,
                 }
             )
@@ -529,6 +536,7 @@ def export_application_grants(config: IAMConfig) -> dict[str, Any]:
                 g["policy"],
                 g["workspaces"],
                 g["scopes"],
+                g["compartments"],
             )
         )
 

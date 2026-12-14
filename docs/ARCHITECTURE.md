@@ -35,7 +35,9 @@ Pydantic V2 schemas in `iamkit.models`. Cross-validation happens in `IAMConfig`:
 - GitHub handles are unique
 - License groups only contain users with `usage_location`
 - Application bindings name a declared `Application` and only its roles,
-  scopes and workspaces, through a security group with an enabled human owner
+  scopes, workspaces and compartments, through a security group with an
+  enabled human owner; a binding that names compartments names exactly one
+  workspace
 
 ### Convention (naming/policy rules)
 

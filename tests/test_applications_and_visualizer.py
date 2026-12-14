@@ -124,6 +124,7 @@ def _reversed(config: IAMConfig) -> IAMConfig:
                 "workspaces": list(reversed(app.workspaces)),
                 "available_scopes": list(reversed(app.available_scopes)),
                 "redirect_uris": list(reversed(app.redirect_uris)),
+                "available_compartments": list(reversed(app.available_compartments)),
             }
         )
         for key, app in reversed(list(config.applications.items()))
@@ -137,6 +138,7 @@ def _reversed(config: IAMConfig) -> IAMConfig:
                     update={
                         "workspaces": list(reversed(spec.workspaces)),
                         "scopes": list(reversed(spec.scopes)),
+                        "compartments": list(reversed(spec.compartments)),
                     }
                 )
                 for spec in reversed(policy.applications)
@@ -181,6 +183,8 @@ class TestApplicationModel:
         assert app.available_roles == ["admin", "member", "reader"]
         assert (app.application_id, app.audience) == (None, None)
         assert app.redirect_uris == app.available_scopes == app.workspaces == []
+        assert app.available_compartments == []
+        assert AppAccessSpec(application="portal", role="member").compartments == []
 
     def test_rejects_unknown_fields(self):
         with pytest.raises(ValidationError, match="extra"):
@@ -197,6 +201,30 @@ class TestApplicationModel:
     def test_binding_rejects_duplicate_entries(self, field):
         with pytest.raises(ValidationError, match=f"Duplicate {field}: x"):
             AppAccessSpec(application="portal", role="member", **{field: ["x", "x"]})
+
+    def test_compartments_reject_duplicates(self):
+        with pytest.raises(ValidationError, match="Duplicate available_compartments: VAULT"):
+            _portal(available_compartments=["VAULT", "LEGAL", "VAULT"])
+        with pytest.raises(ValidationError, match="Duplicate compartments: VAULT"):
+            AppAccessSpec(application="portal", role="member", compartments=["VAULT", "VAULT"])
+
+    @pytest.mark.parametrize("compartment", ["vault", "V", "1VAULT", "V_AULT", "V" * 33])
+    def test_compartments_are_uppercase_identifiers(self, compartment):
+        with pytest.raises(ValidationError, match="should match pattern"):
+            _portal(available_compartments=[compartment])
+        with pytest.raises(ValidationError, match="should match pattern"):
+            AppAccessSpec(application="portal", role="member", compartments=[compartment])
+
+    def test_compartments_need_a_partitioned_application(self):
+        with pytest.raises(ValidationError, match="declares compartments but no workspaces"):
+            _portal(workspaces=[], available_compartments=["VAULT"])
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_workspace_identifiers_are_rejected(self, blank):
+        with pytest.raises(ValidationError, match="non-empty workspace identifiers"):
+            _portal(workspaces=[blank], available_compartments=["VAULT"])
+        with pytest.raises(ValidationError, match="non-empty workspace identifiers"):
+            AppAccessSpec(application="portal", role="member", workspaces=[blank], compartments=["VAULT"])
 
     def test_policies_without_bindings_are_unchanged(self):
         assert AccessPolicy(name="p", group="g").applications == []
@@ -289,6 +317,34 @@ class TestApplicationValidation:
         config = _config(applications={"portal": _portal(workspaces=[])}, policies=_binding(workspaces=[]))
         assert config.access_policies["team-access"].applications[0].workspaces == []
 
+    def test_compartment_binding_in_one_workspace_passes(self):
+        config = _config(
+            applications={"portal": _portal(available_compartments=["VAULT", "LEGAL"])},
+            policies=_binding(compartments=["VAULT"]),
+        )
+        assert config.access_policies["team-access"].applications[0].compartments == ["VAULT"]
+
+    def test_undeclared_compartment(self):
+        message = _errors(
+            applications={"portal": _portal(available_compartments=["VAULT"])},
+            policies=_binding(compartments=["VAULT", "LEGAL"]),
+        )
+        assert "names undeclared compartment(s) LEGAL (available: VAULT)" in message
+
+    def test_application_without_compartments_takes_none(self):
+        message = _errors(policies=_binding(compartments=["VAULT"]))
+        assert "names undeclared compartment(s) VAULT (available: none)" in message
+
+    def test_compartment_binding_names_exactly_one_workspace(self):
+        message = _errors(
+            applications={"portal": _portal(available_compartments=["VAULT"])},
+            policies=_binding(workspaces=["north", "south"], compartments=["VAULT"]),
+        )
+        assert (
+            "names compartment(s) VAULT across 2 workspaces; "
+            "a compartment binding must name exactly one workspace"
+        ) in message
+
     def test_errors_are_reported_together(self):
         policies = {
             "a-access": AccessPolicy(
@@ -328,6 +384,7 @@ class TestApplicationGrantsExport:
             "available_roles": ["admin", "member"],
             "available_scopes": ["runs.cancel", "runs.read", "runs.submit"],
             "workspaces": ["acme", "acme-labs"],
+            "available_compartments": [],
         }
 
     def test_declared_role_order_is_kept(self):
@@ -359,6 +416,7 @@ class TestApplicationGrantsExport:
                     "role": "admin",
                     "workspaces": ["acme-labs"],
                     "scopes": [],
+                    "compartments": [],
                     "policy": "portal-dev-access",
                 }
             ],
@@ -395,6 +453,57 @@ class TestApplicationGrantsExport:
             ("a-access", ["north"]),
             ("z-access", ["south"]),
         ]
+
+    def test_compartment_grants_ride_on_the_group(self):
+        config = _config(
+            applications={"portal": _portal(available_compartments=["LEGAL", "VAULT"])},
+            policies={
+                "team-access": AccessPolicy(
+                    name="team-access",
+                    group="sg-team",
+                    applications=[
+                        AppAccessSpec(
+                            application="portal",
+                            role="member",
+                            workspaces=["south"],
+                            compartments=["LEGAL", "VAULT"],
+                        ),
+                        AppAccessSpec(application="portal", role="member", workspaces=["south"]),
+                    ],
+                )
+            },
+        )
+        document = export_application_grants(config)
+        assert document["applications"]["portal"]["available_compartments"] == ["LEGAL", "VAULT"]
+        entry = document["workspace_grants"]["sg-team"]
+        # The group entry keeps its shape: compartments add no membership list.
+        assert set(entry) == {
+            "resolved_name",
+            "display_name",
+            "environment",
+            "members",
+            "owners",
+            "grants",
+        }
+        assert entry["grants"] == [
+            {
+                "application": "portal",
+                "role": "member",
+                "workspaces": ["south"],
+                "scopes": [],
+                "compartments": [],
+                "policy": "team-access",
+            },
+            {
+                "application": "portal",
+                "role": "member",
+                "workspaces": ["south"],
+                "scopes": [],
+                "compartments": ["LEGAL", "VAULT"],
+                "policy": "team-access",
+            },
+        ]
+        assert json.dumps(export_application_grants(_reversed(config))) == json.dumps(document)
 
     def test_independent_of_declaration_order(self, acme):
         forward = json.dumps(export_application_grants(acme))

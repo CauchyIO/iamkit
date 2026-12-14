@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import PositiveInt, StringConstraints, ValidationInfo, field_validator
+from pydantic import (
+    PositiveInt,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from iamkit.models.base import BaseIdentityModel
 from iamkit.models.enums import (
@@ -13,6 +19,9 @@ from iamkit.models.enums import (
     PermissionLevel,
     PrincipalSource,
 )
+
+# An uppercase compartment identifier, shared by audiences and applications.
+CompartmentId = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9-]{1,31}$")]
 
 
 def _reject_duplicates(values: list[str], info: ValidationInfo) -> list[str]:
@@ -120,7 +129,7 @@ class AudienceSpec(BaseIdentityModel):
     """
 
     name: Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=100)]
-    compartment: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9-]{1,31}$")]
+    compartment: CompartmentId
     repository: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}$")]
     repository_id: PositiveInt | None = None
     allowed_ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._][A-Za-z0-9._/-]*$", max_length=255)]
@@ -159,9 +168,12 @@ class AzureRoleAssignment(BaseIdentityModel):
 class Application(BaseIdentityModel):
     """A relying application whose entry iamkit governs.
 
-    Declares the roles, scopes and workspaces an AccessPolicy may bind a group
-    to through AppAccessSpec. Workspaces partition the application (tenant or
-    company slugs); a binding names the ones it opens, drawn from this list.
+    Declares the roles, scopes, workspaces and compartments an AccessPolicy may
+    bind a group to through AppAccessSpec. Workspaces partition the application
+    (tenant or company slugs); a binding names the ones it opens, drawn from
+    this list. Compartments are uppercase identifiers for restricted areas
+    inside a workspace, so declaring any requires the application to be
+    partitioned into workspaces.
 
     Not to be confused with AppRegistration, which records what an Entra app
     registration requests. An Application is what groups are granted into:
@@ -178,11 +190,35 @@ class Application(BaseIdentityModel):
     available_roles: list[str] = ["admin", "member", "reader"]
     available_scopes: list[str] = []
     workspaces: list[str] = []
+    available_compartments: list[CompartmentId] = []
 
-    @field_validator("redirect_uris", "available_roles", "available_scopes", "workspaces")
+    @field_validator(
+        "redirect_uris",
+        "available_roles",
+        "available_scopes",
+        "workspaces",
+        "available_compartments",
+    )
     @classmethod
     def validate_unique(cls, v: list[str], info: ValidationInfo) -> list[str]:
         return _reject_duplicates(v, info)
+
+    @field_validator("workspaces")
+    @classmethod
+    def validate_workspaces_non_empty(cls, v: list[str]) -> list[str]:
+        for workspace in v:
+            if not workspace.strip():
+                raise ValueError("workspaces must contain non-empty workspace identifiers")
+        return v
+
+    @model_validator(mode="after")
+    def validate_compartments_are_partitioned(self) -> Application:
+        if self.available_compartments and not self.workspaces:
+            raise ValueError(
+                f"Application '{self.name}' declares compartments but no workspaces; "
+                f"a compartment binds inside exactly one workspace"
+            )
+        return self
 
 
 class AppAccessSpec(BaseIdentityModel):
@@ -190,20 +226,36 @@ class AppAccessSpec(BaseIdentityModel):
 
     `application` names a key of IAMConfig.applications. IAMConfig checks at
     model time that `role` is one of the application's available_roles, that
-    `scopes` and `workspaces` draw only from its available_scopes and
-    workspaces, and that a binding into a workspace-partitioned application
-    names at least one workspace: an empty list never means "all of them".
+    `scopes`, `workspaces` and `compartments` draw only from its
+    available_scopes, workspaces and available_compartments, and that a
+    binding into a workspace-partitioned application names at least one
+    workspace: an empty list never means "all of them". A binding that names
+    compartments must name exactly one workspace, so each compartment grant is
+    unambiguous about where it applies.
+
+    Like every binding, a compartment grant is held by the policy's group, not
+    by people: consumers resolve who is in that group from the directory at
+    check time.
     """
 
     application: str
     role: str
     workspaces: list[str] = []
     scopes: list[str] = []
+    compartments: list[CompartmentId] = []
 
-    @field_validator("workspaces", "scopes")
+    @field_validator("workspaces", "scopes", "compartments")
     @classmethod
     def validate_unique(cls, v: list[str], info: ValidationInfo) -> list[str]:
         return _reject_duplicates(v, info)
+
+    @field_validator("workspaces")
+    @classmethod
+    def validate_workspaces_non_empty(cls, v: list[str]) -> list[str]:
+        for workspace in v:
+            if not workspace.strip():
+                raise ValueError("workspaces must contain non-empty workspace identifiers")
+        return v
 
 
 class AccessPolicy(BaseIdentityModel):
