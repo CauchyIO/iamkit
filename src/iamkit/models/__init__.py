@@ -1,4 +1,5 @@
 from iamkit.models.enums import (
+    AudienceRung,
     Platform,
     MarketingRole,
     PermissionLevel,
@@ -18,6 +19,7 @@ from iamkit.models.access import (
     AccessPolicy,
     AppAccessSpec,
     Application,
+    AudienceSpec,
     GitHubAccessSpec,
     LinearAccessSpec,
     MarketingAccessSpec,
@@ -36,6 +38,8 @@ __all__ = [
     "AccessPolicy",
     "AppAccessSpec",
     "Application",
+    "AudienceRung",
+    "AudienceSpec",
     "BaseIdentityModel",
     "CAConditions",
     "CAGrantControls",

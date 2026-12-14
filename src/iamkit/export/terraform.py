@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
+from iamkit.models.access import GITHUB_AUDIENCE_RUNGS
 from iamkit.models.base import MemberReference
 from iamkit.models.config import IAMConfig
 from iamkit.models.enums import PermissionLevel
@@ -534,4 +535,63 @@ def export_application_grants(config: IAMConfig) -> dict[str, Any]:
     return {
         "applications": applications,
         "workspace_grants": dict(sorted(workspace_grants.items())),
+    }
+
+
+def export_audience_registry(
+    config: IAMConfig,
+    *,
+    entra_tenant_id: str,
+    group_ids: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Compile declared AudienceSpecs into a deterministic audience registry document.
+
+    Each audience entry records its compartment identifier, immutable repository
+    coordinates, and entitled security groups with the rung conferred by their
+    GitHub repository permission (GITHUB_AUDIENCE_RUNGS) and declaring policy.
+    Individual members are omitted so downstream services evaluate live
+    directory group membership.
+
+    As with export_marketing_bindings, the issuing Entra tenant ID is explicit
+    and `group_ids` optionally maps policy.group to directory object UUIDs. When
+    omitted, `object_id` is None; a partial mapping raises KeyError. Like
+    export_application_grants, this projection is not Terraform input.
+    """
+    tenant_id = str(UUID(entra_tenant_id))
+    settings = config.github_org_settings
+    audiences: dict[str, Any] = {}
+    for key, audience in sorted(config.audiences.items()):
+        # IAMConfig guarantees each grant is held by an existing SecurityGroup
+        # at a GitHub permission, so the lookups below cannot miss.
+        groups = []
+        for policy_key, policy in config.audience_grants(key):
+            group = config.groups[policy.group]
+            level = policy.github.repositories[audience.repository]
+            groups.append({
+                "group": group.resolved_name,
+                "object_id": str(UUID(group_ids[policy.group])) if group_ids is not None else None,
+                "rung": GITHUB_AUDIENCE_RUNGS[level].value,
+                "github_permission": _GITHUB_PERMISSION_MAP.get(level.value, level.value),
+                "policy": policy_key,
+            })
+        groups.sort(key=lambda g: (g["group"], g["policy"]))
+        audiences[key] = {
+            "compartment": audience.compartment,
+            "description": audience.description,
+            "repository": {
+                "name": audience.repository,
+                "id": audience.repository_id,
+                "allowed_ref": audience.allowed_ref,
+                "docs_prefix": audience.docs_prefix,
+            },
+            "entitled_groups": groups,
+        }
+    return {
+        "version": 1,
+        "entra_tenant_id": tenant_id,
+        "github_org": None if settings is None else {
+            "login": settings.login or settings.name,
+            "id": settings.id,
+        },
+        "audiences": audiences,
     }

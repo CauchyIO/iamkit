@@ -52,6 +52,10 @@ teams from access policies. `iamkit.export.graph_api.GraphAPIExporter` renders
 Graph API payloads for resources Terraform cannot manage (shared mailboxes,
 mailing lists).
 
+`iamkit.export.export_audience_registry` compiles each `AudienceSpec` into its
+compartment, repository coordinates and entitled groups with their rungs, for
+consumers that enforce compartments; it names groups, never members.
+
 `iamkit.export.export_application_grants` compiles application bindings into
 one deterministic document per group for application-side grant stores; no
 Terraform module reads it. `iamkit.export.visualizer` compiles the same
