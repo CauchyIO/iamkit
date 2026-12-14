@@ -426,6 +426,23 @@ class IAMConfig(BaseIdentityModel):
                         f"into {listed(app.workspaces)}, so the binding must name the "
                         f"ones it opens"
                     )
+                unknown_compartments = sorted(
+                    set(spec.compartments) - set(app.available_compartments)
+                )
+                if unknown_compartments:
+                    errors.append(
+                        f"{where} names undeclared compartment(s) "
+                        f"{listed(unknown_compartments)} "
+                        f"(available: {listed(app.available_compartments)})"
+                    )
+                if spec.compartments and len(spec.workspaces) != 1:
+                    # A compartment is a restricted area inside one workspace;
+                    # spreading one grant over several would open it in each.
+                    errors.append(
+                        f"{where} names compartment(s) {listed(sorted(spec.compartments))} "
+                        f"across {len(spec.workspaces)} workspaces; a compartment binding "
+                        f"must name exactly one workspace"
+                    )
         return errors
 
     def audience_grants(self, audience: str) -> list[tuple[str, AccessPolicy]]:
